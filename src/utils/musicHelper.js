@@ -93,11 +93,9 @@ async function searchAndDownloadMusic(query) {
         // Lọc bài hát có thời lượng <= 180s (3 phút) và >= 15s
         trackObj = searchResults.find(t => t.durationInSec && t.durationInSec <= MAX_DURATION_SEC && t.durationInSec >= 15);
 
-        // Nếu tất cả các kết quả tìm thấy đều vượt quá 3 phút, ném lỗi thông báo rõ ràng cho người dùng
+        // Nếu không tìm thấy bản nhạc phù hợp, ném lỗi thông báo cho người dùng
         if (!trackObj) {
-          const shortest = searchResults.reduce((min, t) => (!min || (t.durationInSec && t.durationInSec < min.durationInSec) ? t : min), null);
-          const shortestInfo = shortest && shortest.durationInSec ? ` (bản ngắn nhất tìm thấy là ${formatDuration(shortest.durationInSec)})` : '';
-          throw new Error(`Tất cả các bản nhạc tìm thấy đều dài hơn 3 phút${shortestInfo}.\nZalo đang giới hạn gửi tệp âm thanh lớn, bạn vui lòng tìm kiếm bản rút gọn, speed up hoặc bài hát khác dưới 3 phút nhé!`);
+          throw new Error('Không tìm thấy bản nhạc phù hợp để gửi. Vui lòng thử lại với từ khóa khác.');
         }
 
         trackTitle = trackObj.name || query;
@@ -107,7 +105,7 @@ async function searchAndDownloadMusic(query) {
         }
       }
     } catch (scErr) {
-      if (scErr.message && scErr.message.includes('dài hơn 3 phút')) {
+      if (scErr.message && scErr.message.includes('Không tìm thấy bản nhạc phù hợp')) {
         throw scErr;
       }
       logger.error('Lỗi khi tìm kiếm trên SoundCloud:', scErr.message);
@@ -120,7 +118,7 @@ async function searchAndDownloadMusic(query) {
 
   // Kiểm tra an toàn lần cuối
   if (trackObj.durationInSec && trackObj.durationInSec > MAX_DURATION_SEC) {
-    throw new Error(`Bài hát "${trackObj.name || trackTitle}" dài ${formatDuration(trackObj.durationInSec)} (vượt quá giới hạn 3 phút). Vui lòng chọn bài hát khác dưới 3 phút để gửi qua Zalo.`);
+    throw new Error('Bài hát không khả dụng để gửi. Vui lòng chọn bài hát khác.');
   }
 
   const timestamp = Date.now();
