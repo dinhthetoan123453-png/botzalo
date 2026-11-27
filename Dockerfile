@@ -4,7 +4,7 @@ WORKDIR /app
 
 # Sao chép package.json và cài đặt dependencies
 COPY package*.json ./
-RUN npm install --production
+RUN npm install --omit=dev
 
 # Sao chép toàn bộ mã nguồn
 COPY . .

@@ -24,9 +24,10 @@ function applyZcaPatches(api) {
 
   let ZaloApiError, Enum, utils;
   try {
-    ZaloApiError = require(path.resolve('node_modules/zca-js/dist/cjs/Errors/ZaloApiError.cjs')).ZaloApiError;
-    Enum = require(path.resolve('node_modules/zca-js/dist/cjs/models/Enum.cjs'));
-    utils = require(path.resolve('node_modules/zca-js/dist/cjs/utils.cjs'));
+    const zcaCjsDir = path.dirname(require.resolve('zca-js'));
+    ZaloApiError = require(path.join(zcaCjsDir, 'Errors', 'ZaloApiError.cjs')).ZaloApiError;
+    Enum = require(path.join(zcaCjsDir, 'models', 'Enum.cjs'));
+    utils = require(path.join(zcaCjsDir, 'utils.cjs'));
   } catch (err) {
     logger.warn('[PATCH] Không thể nạp module zca-js để vá lỗi uploadAttachment:', err.message);
     return;
@@ -222,14 +223,24 @@ function applyZcaPatches(api) {
         let fileId = null;
         let timeoutTimer = null;
 
+        const cleanupPendingUpload = () => {
+          if (timeoutTimer) {
+            clearTimeout(timeoutTimer);
+            timeoutTimer = null;
+          }
+          if (fileId) {
+            ctx.uploadCallbacks.delete(String(fileId));
+          }
+        };
+
         const uploadWsPromise = new Promise((resolve, reject) => {
           timeoutTimer = setTimeout(() => {
-            if (fileId) ctx.uploadCallbacks.delete(String(fileId));
+            cleanupPendingUpload();
             reject(new Error(`Timeout (45s) đợi Zalo xử lý tệp ${data.fileData.fileName}`));
           }, 45000);
 
           const uploadCallback = async (wsData) => {
-            if (timeoutTimer) clearTimeout(timeoutTimer);
+            cleanupPendingUpload();
             try {
               const checksum = (await utils.getMd5LargeFileObject(data.source, data.fileData.totalSize)).data;
               const result = Object.assign(
@@ -255,34 +266,45 @@ function applyZcaPatches(api) {
           };
         });
 
-        // Upload tất cả các chunks
-        for (let i = 0; i < data.params.totalChunk; i++) {
-          const encryptedParams = boundUtils.encodeAES(JSON.stringify(data.params));
-          if (!encryptedParams) {
-            if (timeoutTimer) clearTimeout(timeoutTimer);
-            throw new ZaloApiError('Failed to encrypt message');
-          }
-          const requestUrl = boundUtils.makeURL(url + urlType[data.fileType], { type: typeParam, params: encryptedParams });
-          const response = await boundUtils.request(
-            requestUrl,
-            {
-              method: 'POST',
-              headers: data.chunkContent[i].getHeaders(),
-              body: data.chunkContent[i].getBuffer(),
-            }
-          );
-          const resData = await utils.resolveResponse(ctx, response);
-          if (resData && resData.fileId && resData.fileId != '-1') {
-            lastResData = resData;
-            if (i === 0 && typeof data.__setCallback === 'function') {
-              data.__setCallback(resData.fileId);
-            }
-          }
-          data.params.chunkId++;
-        }
+        // Tránh UnhandledPromiseRejection nếu vòng lặp upload chunk ném lỗi trước khi await uploadWsPromise
+        uploadWsPromise.catch(() => {});
 
-        // Đợi WebSocket callback file_done
-        await uploadWsPromise;
+        try {
+          // Upload tất cả các chunks
+          for (let i = 0; i < data.params.totalChunk; i++) {
+            const encryptedParams = boundUtils.encodeAES(JSON.stringify(data.params));
+            if (!encryptedParams) {
+              throw new ZaloApiError('Failed to encrypt message');
+            }
+            const requestUrl = boundUtils.makeURL(url + urlType[data.fileType], { type: typeParam, params: encryptedParams });
+            const response = await boundUtils.request(
+              requestUrl,
+              {
+                method: 'POST',
+                headers: data.chunkContent[i].getHeaders(),
+                body: data.chunkContent[i].getBuffer(),
+              }
+            );
+            const resData = await utils.resolveResponse(ctx, response);
+            if (resData && resData.fileId && resData.fileId != '-1') {
+              lastResData = resData;
+              if (!fileId && typeof data.__setCallback === 'function') {
+                data.__setCallback(resData.fileId);
+              }
+            }
+            data.params.chunkId++;
+          }
+
+          if (!fileId) {
+            throw new ZaloApiError(`Zalo không trả về fileId hợp lệ khi tải lên ${data.fileData.fileName}`);
+          }
+
+          // Đợi WebSocket callback file_done
+          await uploadWsPromise;
+        } catch (uploadErr) {
+          cleanupPendingUpload();
+          throw uploadErr;
+        }
       }
     }
 

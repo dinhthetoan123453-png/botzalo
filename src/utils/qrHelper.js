@@ -2,10 +2,12 @@ const fs = require('fs');
 const { PNG } = require('pngjs');
 const jsQR = require('jsqr');
 const qrcodeTerminal = require('qrcode-terminal');
+const config = require('../config');
 const logger = require('./logger');
 
 /**
  * Upload ảnh QR lên host tạm thời để người dùng có thể mở link trên điện thoại/trình duyệt
+ * (Chỉ bật khi UPLOAD_QR_TEMP=true để tránh lộ ảnh QR lên dịch vụ công khai)
  */
 async function uploadToTempHost(buffer) {
   try {
@@ -15,6 +17,7 @@ async function uploadToTempHost(buffer) {
     const res = await fetch('https://tmpfiles.org/api/v1/upload', {
       method: 'POST',
       body: formData,
+      signal: AbortSignal.timeout(10000),
     });
     const json = await res.json();
     if (json && json.data && json.data.url) {
@@ -34,24 +37,26 @@ async function uploadToTempHost(buffer) {
 async function renderAndSaveQR(base64Data, savePath) {
   try {
     const buffer = Buffer.from(base64Data, 'base64');
-    
+
     // Lưu file ảnh qr.png
     fs.writeFileSync(savePath, buffer);
     logger.info(`Đã lưu ảnh mã QR tại: \x1b[36m${savePath}\x1b[0m`);
 
-    // Tải ảnh lên host tạm và lấy link web trực tiếp để quét
-    const tempUrl = await uploadToTempHost(buffer);
+    // Chỉ tải ảnh lên host tạm nếu người dùng bật UPLOAD_QR_TEMP=true
+    const tempUrl = config.uploadQrTemp ? await uploadToTempHost(buffer) : null;
     const renderUrl = process.env.RENDER_EXTERNAL_URL;
 
-    console.log('\n' + '='.repeat(60));
-    console.log('👉 BẤM VÀO LINK NÀY ĐỂ XEM VÀ QUÉT MÃ QR TRÊN ĐIỆN THOẠI:');
-    if (tempUrl) {
-      console.log(`🔗 Link ảnh online: \x1b[32m\x1b[1m${tempUrl}\x1b[0m`);
+    if (tempUrl || renderUrl) {
+      console.log('\n' + '='.repeat(60));
+      console.log('👉 BẤM VÀO LINK NÀY ĐỂ XEM VÀ QUÉT MÃ QR TRÊN ĐIỆN THOẠI:');
+      if (tempUrl) {
+        console.log(`🔗 Link ảnh online: \x1b[32m\x1b[1m${tempUrl}\x1b[0m`);
+      }
+      if (renderUrl) {
+        console.log(`🔗 Link web Render: \x1b[36m\x1b[1m${renderUrl}\x1b[0m`);
+      }
+      console.log('='.repeat(60) + '\n');
     }
-    if (renderUrl) {
-      console.log(`🔗 Link web Render: \x1b[36m\x1b[1m${renderUrl}\x1b[0m`);
-    }
-    console.log('='.repeat(60) + '\n');
 
     // Parse PNG và giải mã nội dung QR để in ra Terminal
     try {

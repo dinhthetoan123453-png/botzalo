@@ -1,4 +1,5 @@
 const { ThreadType } = require('zca-js');
+const { TextStyle, createStyledMessage } = require('../utils/styleHelper');
 
 module.exports = {
   name: 'info',
@@ -9,16 +10,18 @@ module.exports = {
     const senderUid = message.data.uidFrom || 'Không rõ';
     const chatType = threadType === ThreadType.Group ? 'Nhóm chat' : 'Tin nhắn riêng (1-1)';
 
-    const replyMsg = `THÔNG TIN CUỘC TRÒ CHUYỆN:\n` +
-      `- Người gửi: ${senderName}\n` +
-      `- UID Zalo: ${senderUid}\n` +
-      `- Loại hội thoại: ${chatType}\n` +
-      `- ID Thread: ${threadId}\n` +
-      `- ID Tin nhắn: ${message.data.msgId || 'N/A'}`;
+    const m = createStyledMessage();
+    m.line('╭━━━✦ THÔNG TIN HỘI THOẠI ✦━━━╮', [TextStyle.Bold, TextStyle.Orange]);
+    m.field('Người gửi: ', senderName, { valueStyles: [TextStyle.Bold, TextStyle.Green] });
+    m.field('UID Zalo: ', String(senderUid), { valueStyles: [TextStyle.Italic] });
+    m.field('Loại hội thoại: ', chatType, { valueStyles: [TextStyle.Orange] });
+    m.field('ID Thread: ', String(threadId), { valueStyles: [TextStyle.Italic] });
+    m.field('ID Tin nhắn: ', String(message.data.msgId || 'N/A'), { valueStyles: [TextStyle.Small] });
+    m.line('╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯', [TextStyle.Bold, TextStyle.Orange]);
 
     await api.sendMessage(
       {
-        msg: replyMsg,
+        ...m.build(),
         quote: message.data,
       },
       threadId,

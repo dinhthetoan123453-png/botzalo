@@ -1,5 +1,6 @@
 const { downloadTikTokVideo, extractTikTokUrl } = require('../utils/tiktokHelper');
 const { safeSendMessage } = require('../utils/messageHelper');
+const { TextStyle, createStyledMessage } = require('../utils/styleHelper');
 const logger = require('../utils/logger');
 
 module.exports = {
@@ -12,7 +13,7 @@ module.exports = {
       await safeSendMessage(
         api,
         {
-          msg: '📌 Vui lòng nhập liên kết video TikTok cần tải.\n\nVí dụ:\n!stik https://vt.tiktok.com/ZSqUturPA/\n!stik https://www.tiktok.com/@tiktok/video/7106594312292453675',
+          msg: '❖ Vui lòng nhập liên kết video TikTok cần tải.\n\nVí dụ:\n▸ !stik https://vt.tiktok.com/ZSqUturPA/\n▸ !stik https://www.tiktok.com/@tiktok/video/7106594312292453675',
           quote: message.data,
         },
         threadId,
@@ -28,7 +29,7 @@ module.exports = {
       await safeSendMessage(
         api,
         {
-          msg: '❌ Không tìm thấy liên kết TikTok hợp lệ trong tin nhắn của bạn. Vui lòng kiểm tra lại liên kết.',
+          msg: '✕ Không tìm thấy liên kết TikTok hợp lệ trong tin nhắn của bạn. Vui lòng kiểm tra lại liên kết.',
           quote: message.data,
         },
         threadId,
@@ -43,7 +44,7 @@ module.exports = {
       await safeSendMessage(
         api,
         {
-          msg: '⏳ Đang tải và xử lý video TikTok không logo, vui lòng đợi trong giây lát...',
+          msg: '◈ Đang tải và xử lý video TikTok không logo, vui lòng đợi trong giây lát...',
           quote: message.data,
         },
         threadId,
@@ -56,7 +57,7 @@ module.exports = {
         await safeSendMessage(
           api,
           {
-            msg: '❌ Không thể xử lý video TikTok này. Vui lòng thử lại sau.',
+            msg: '✕ Không thể xử lý video TikTok này. Vui lòng thử lại sau.',
             quote: message.data,
           },
           threadId,
@@ -68,13 +69,16 @@ module.exports = {
       logger.info(`Đã xử lý xong thông tin video TikTok: "${result.title}" của [${result.author}]`);
 
       // 1. Gửi thông tin chi tiết của video (kèm ảnh bìa và link tải trực tiếp không logo)
-      const infoMsg = `🎬 [THÔNG TIN VIDEO TIKTOK]\n` +
-        `👤 Tác giả: ${result.author}\n` +
-        `📝 Tiêu đề: ${result.title}\n` +
-        `⏱️ Thời lượng: ${result.duration}\n` +
-        `🎵 Âm nhạc: ${result.music}\n` +
-        `📊 Tương tác: ❤️ ${result.likes} | 💬 ${result.comments} | 👁️ ${result.views}\n` +
-        `🔗 Link tải trực tiếp không logo:\n${result.downloadUrl}`;
+      const m = createStyledMessage();
+      m.line('╭━━━✦ VIDEO TIKTOK KHÔNG LOGO ✦━━━╮', [TextStyle.Bold, TextStyle.Red]);
+      m.field('Tác giả: ', result.author, { valueStyles: [TextStyle.Bold, TextStyle.Green] });
+      m.field('Tiêu đề: ', result.title, { valueStyles: [TextStyle.Italic] });
+      m.field('Thời lượng: ', result.duration, { valueStyles: [TextStyle.Italic] });
+      m.field('Âm nhạc: ', result.music, { valueStyles: [TextStyle.Italic] });
+      m.field('Tương tác: ', `Thích ${result.likes} · Bình luận ${result.comments} · Xem ${result.views}`, { valueStyles: [TextStyle.Bold, TextStyle.Orange] });
+      m.add('▸ Link tải trực tiếp: ', [TextStyle.Bold]).line(result.downloadUrl, [TextStyle.Small]);
+      m.line('╰━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━╯', [TextStyle.Bold, TextStyle.Red]);
+      const styledInfo = m.build();
 
       let infoSent = false;
       if (result.coverPath) {
@@ -82,7 +86,7 @@ module.exports = {
           await safeSendMessage(
             api,
             {
-              msg: infoMsg,
+              ...styledInfo,
               attachments: [result.coverPath],
               quote: message.data,
             },
@@ -99,7 +103,7 @@ module.exports = {
         await safeSendMessage(
           api,
           {
-            msg: infoMsg,
+            ...styledInfo,
             quote: message.data,
           },
           threadId,
@@ -111,7 +115,7 @@ module.exports = {
       if (result.videoPath) {
         try {
           logger.info(`Đang tải tệp video TikTok lên đoạn chat Zalo: ${result.videoPath}`);
-          const caption = `🎥 Video: ${result.title.slice(0, 100)}`;
+          const caption = `▸ Video: ${result.title.slice(0, 100)}`;
           await safeSendMessage(
             api,
             {
@@ -127,19 +131,28 @@ module.exports = {
           await safeSendMessage(
             api,
             {
-              msg: `⚠️ Không thể tải tệp video trực tiếp lên chat Zalo (${uploadErr.message || 'vượt quá giới hạn hoặc nghẽn mạng'}).\n👉 Bạn hãy bấm vào liên kết ở tin nhắn thông tin bên trên để xem hoặc tải video về máy nhé!`,
+              msg: `〔!〕 Không thể tải tệp video trực tiếp lên chat Zalo (${uploadErr.message || 'vượt quá giới hạn hoặc nghẽn mạng'}).\n↳ Bạn hãy bấm vào liên kết ở tin nhắn thông tin bên trên để xem hoặc tải video về máy nhé!`,
             },
             threadId,
             threadType
           );
         }
+      } else if (result.videoTooLarge) {
+        await safeSendMessage(
+          api,
+          {
+            msg: '〔!〕 Video này có dung lượng lớn hơn giới hạn gửi trực tiếp qua Zalo.\n↳ Bạn hãy bấm vào liên kết ở tin nhắn thông tin bên trên để xem hoặc tải video về máy nhé!',
+          },
+          threadId,
+          threadType
+        );
       }
     } catch (err) {
       logger.error('Lỗi khi xử lý lệnh tải TikTok:', err.message || err);
       await safeSendMessage(
         api,
         {
-          msg: `❌ Có lỗi xảy ra khi xử lý video TikTok: ${err.message || 'Lỗi không xác định'}\nVui lòng kiểm tra lại liên kết video.`,
+          msg: `✕ Có lỗi xảy ra khi xử lý video TikTok: ${err.message || 'Lỗi không xác định'}\nVui lòng kiểm tra lại liên kết video.`,
           quote: message.data,
         },
         threadId,

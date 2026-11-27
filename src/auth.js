@@ -119,8 +119,8 @@ async function authenticate() {
             logger.warn(`Kết nối tới máy chủ Zalo bị trễ mạng (${loginErr.message}). Đang thử lại sau 3 giây...`);
             await new Promise(resolve => setTimeout(resolve, 3000));
           } else {
-            logger.error(`Đăng nhập bằng session thất bại do sự cố mạng sau ${maxRetries} lần thử: ${loginErr.message}. Giữ nguyên file session.json để không bị mất phiên.`);
-            break;
+            logger.error(`Đăng nhập bằng session thất bại do sự cố mạng sau ${maxRetries} lần thử: ${loginErr.message}. Giữ nguyên phiên để không bị mất session.`);
+            throw new Error(`Không thể kết nối tới máy chủ Zalo do lỗi mạng (${loginErr.message}). Vui lòng thử khởi động lại.`);
           }
         } else {
           logger.warn(`Đăng nhập bằng session thất bại: ${loginErr.message}. Phiên đăng nhập có thể đã hết hạn.`);

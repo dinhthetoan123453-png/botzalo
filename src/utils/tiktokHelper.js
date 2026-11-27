@@ -1,5 +1,8 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
+const { Readable } = require('stream');
+const config = require('../config');
 const logger = require('./logger');
 
 const TEMP_DIR = path.resolve(__dirname, '../../temp');
@@ -264,9 +267,9 @@ async function downloadTikTokVideo(inputUrl) {
     throw new Error('Không thể tìm thấy hoặc xử lý video TikTok này. Có thể video ở chế độ riêng tư hoặc đã bị xóa.');
   }
 
-  const timestamp = Date.now();
-  const videoPath = path.join(TEMP_DIR, `tiktok_${timestamp}.mp4`);
-  const coverPath = path.join(TEMP_DIR, `tiktok_cover_${timestamp}.jpg`);
+  const uniqueId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const videoPath = path.join(TEMP_DIR, `tiktok_${uniqueId}.mp4`);
+  const coverPath = path.join(TEMP_DIR, `tiktok_cover_${uniqueId}.jpg`);
 
   // Tải ảnh bìa nếu có (timeout 10s)
   let hasCover = false;
@@ -285,8 +288,10 @@ async function downloadTikTokVideo(inputUrl) {
     }
   }
 
-  // Tải tệp video MP4 không logo về bộ nhớ tạm (timeout 30s)
+  // Tải tệp video MP4 không logo về bộ nhớ tạm dạng stream kèm giới hạn dung lượng để tránh tràn RAM
+  const maxBytes = (config.maxMediaSizeMb || 40) * 1024 * 1024;
   let hasVideo = false;
+  let videoTooLarge = false;
   logger.info(`Đang tải tệp video không logo từ CDN...`);
   try {
     const vRes = await fetch(videoMeta.videoUrl, {
@@ -294,19 +299,62 @@ async function downloadTikTokVideo(inputUrl) {
         'User-Agent': 'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36',
         'Referer': 'https://www.tiktok.com/',
       },
-      signal: AbortSignal.timeout(30000),
+      signal: AbortSignal.timeout(45000),
     });
 
-    if (vRes.ok) {
-      const videoBuffer = Buffer.from(await vRes.arrayBuffer());
-      fs.writeFileSync(videoPath, videoBuffer);
-      hasVideo = true;
-      logger.success(`Đã tải xong video TikTok (${(videoBuffer.length / (1024 * 1024)).toFixed(2)} MB)`);
+    if (vRes.ok && vRes.body) {
+      const contentLength = Number(vRes.headers.get('content-length') || 0);
+      if (contentLength > maxBytes) {
+        videoTooLarge = true;
+        logger.warn(`Video TikTok quá lớn (${(contentLength / (1024 * 1024)).toFixed(2)} MB > ${config.maxMediaSizeMb} MB). Bỏ qua tải file, dùng link trực tiếp.`);
+        try { await vRes.body.cancel(); } catch (_) {}
+      } else {
+        let downloadedBytes = 0;
+        await new Promise((resolve, reject) => {
+          const nodeStream = Readable.fromWeb(vRes.body);
+          const writeStream = fs.createWriteStream(videoPath);
+          let settled = false;
+
+          const fail = (err) => {
+            if (settled) return;
+            settled = true;
+            nodeStream.destroy();
+            writeStream.destroy();
+            reject(err);
+          };
+
+          nodeStream.on('data', (chunk) => {
+            downloadedBytes += chunk.length;
+            if (downloadedBytes > maxBytes) {
+              videoTooLarge = true;
+              fail(new Error(`Video vượt quá giới hạn ${config.maxMediaSizeMb} MB`));
+            }
+          });
+          nodeStream.on('error', fail);
+          writeStream.on('error', fail);
+          writeStream.on('finish', () => {
+            if (!settled) {
+              settled = true;
+              resolve();
+            }
+          });
+
+          nodeStream.pipe(writeStream);
+        });
+
+        if (downloadedBytes > 0) {
+          hasVideo = true;
+          logger.success(`Đã tải xong video TikTok (${(downloadedBytes / (1024 * 1024)).toFixed(2)} MB)`);
+        }
+      }
     } else {
       logger.warn(`Không thể tải tệp video từ CDN (HTTP ${vRes.status})`);
     }
   } catch (err) {
     logger.warn('Không thể tải tệp video MP4 về bộ nhớ tạm:', err.message);
+    if (fs.existsSync(videoPath)) {
+      try { fs.unlinkSync(videoPath); } catch (_) {}
+    }
   }
 
   return {
@@ -320,6 +368,7 @@ async function downloadTikTokVideo(inputUrl) {
     music: videoMeta.music,
     downloadUrl: videoMeta.videoUrl,
     videoPath: hasVideo ? videoPath : null,
+    videoTooLarge,
     coverPath: hasCover ? coverPath : null,
     cleanup: () => {
       try {

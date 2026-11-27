@@ -19,25 +19,32 @@ Dự án Zalo Bot chạy trực tiếp trên tài khoản Zalo cá nhân (Userbo
 zalo bot/
 ├── src/
 │   ├── commands/              # Thư mục chứa các lệnh
-│   │   ├── ai.js              # Lệnh !ai (tích hợp Gemini AI)
+│   │   ├── ai.js              # Lệnh !ai (tích hợp Gemini AI, !ai xem, !ai xoa)
+│   │   ├── chon.js            # Lệnh !chon (chọn ngẫu nhiên, quay số, tung đồng xu)
+│   │   ├── dich.js            # Lệnh !dich (dịch đa ngôn ngữ, hỗ trợ reply tin nhắn)
 │   │   ├── echo.js            # Lệnh !echo (lặp lại tin nhắn)
 │   │   ├── help.js            # Lệnh !help (danh sách lệnh)
 │   │   ├── info.js            # Lệnh !info (thông tin người gửi/nhóm)
-│   │   ├── music.js           # Lệnh !music (tìm và gửi nhạc kèm ảnh bìa)
-│   │   ├── nhac.js            # Lệnh !nhac (alias của !music)
+│   │   ├── music.js           # Lệnh !music / !nhac (tìm và gửi nhạc kèm ảnh bìa)
 │   │   ├── ping.js            # Lệnh !ping (kiểm tra độ trễ, uptime)
+│   │   ├── qr.js              # Lệnh !qr (tạo ảnh mã QR gửi vào chat)
 │   │   ├── stik.js            # Lệnh !stik (tải video TikTok không logo)
+│   │   ├── thoitiet.js        # Lệnh !thoitiet (dự báo thời tiết theo thành phố)
+│   │   ├── tomtat.js          # Lệnh !tomtat (tóm tắt hội thoại gần đây bằng AI)
 │   │   └── index.js           # Bộ nạp lệnh tự động
 │   ├── utils/
 │   │   ├── chatHistory.js     # Quản lý bộ nhớ đệm lịch sử chat
 │   │   ├── logger.js          # Ghi log console có màu và timestamp
+│   │   ├── messageHelper.js   # Gửi tin nhắn an toàn có fallback
 │   │   ├── musicHelper.js     # Tìm và tải nhạc từ SoundCloud / Spotify
+│   │   ├── patchZca.js        # Bản vá sửa lỗi treo upload multi-chunk của zca-js
 │   │   ├── qrHelper.js        # Hiển thị QR trên terminal và lưu file qr.png
+│   │   ├── styleHelper.js     # Tự động định dạng chữ màu, đậm, nghiêng & khung cho toàn bộ tin nhắn bot
 │   │   └── tiktokHelper.js    # Trích xuất và tải video TikTok không logo
 │   ├── auth.js                # Xử lý đăng nhập (session hoặc QR code)
-│   ├── bot.js                 # Lắng nghe tin nhắn, phân loại và điều hướng lệnh
+│   ├── bot.js                 # Lắng nghe tin nhắn, chống spam/loop và điều hướng lệnh
 │   ├── config.js              # Cấu hình dự án từ file .env
-│   └── index.js               # Entry point chính
+│   └── index.js               # Entry point chính + HTTP Health Check Dashboard
 ├── .env                       # File cấu hình biến môi trường
 ├── .env.example               # Mẫu file cấu hình
 ├── .gitignore
@@ -76,7 +83,12 @@ npm start
 | `echo` | `!echo <nội dung>` | Lặp lại tin nhắn vừa nhập. |
 | `music` / `nhac` | `!music` / `!nhac <tên hoặc link>` | Tìm nhạc từ SoundCloud/Spotify, gửi ảnh bìa và file audio mp3 vào chat. |
 | `stik` / `tik` / `tiktok` | `!stik <link>` / `!tik <link>` / `!tiktok <link>` | Tải video TikTok không logo (no watermark) kèm thông tin chi tiết (tác giả, tim, view, nhạc, link tải trực tiếp). |
-| `ai` | `!ai [câu hỏi]` | Hỏi đáp với AI Google Gemini. Tự động đọc và phân tích 8 tin nhắn gần nhất để tối ưu câu trả lời (hoặc chỉ gõ `!ai` để AI tự soạn câu trả lời tiếp nối cuộc trò chuyện). |
+| `ai` | `!ai [câu hỏi \| xem \| xoa]` | Hỏi đáp với AI Google Gemini (nhớ 8 tin nhắn gần nhất, hỗ trợ `!ai xem` và `!ai xoa`). |
+| `tomtat` / `sum` | `!tomtat [số tin nhắn]` | Dùng AI Gemini tóm tắt nhanh các tin nhắn gần nhất trong hội thoại/nhóm chat. |
+| `thoitiet` / `weather` | `!thoitiet <thành phố>` | Xem dự báo thời tiết hiện tại và hôm nay (hỗ trợ viết tắt `hn`, `sg`, `dn`, `dl`...). |
+| `dich` / `trans` | `!dich [mã ngôn ngữ] <văn bản>` | Dịch đa ngôn ngữ thông minh (tự động Việt ↔ Anh, hỗ trợ reply tin nhắn rồi gõ `!dich`). |
+| `chon` / `pick` / `roll` | `!chon <A, B, C>` / `!chon 1-100` / `!chon xu` | Chọn ngẫu nhiên phương án, quay số hoặc tung đồng xu cho nhóm chat. |
+| `qr` / `qrcode` | `!qr <nội dung hoặc link>` | Tạo ảnh mã QR chất lượng cao và gửi trực tiếp vào đoạn chat Zalo. |
 
 ---
 
@@ -87,10 +99,10 @@ npm start
   - `/stik https://vt.tiktok.com/...`
   - `!tik https://www.tiktok.com/@user/video/...`
   - `!tiktok https://www.tiktok.com/@user/video/...`
-  - **Tự động tải**: Trong chat 1-1 riêng với bot hoặc khi tag bot trong nhóm, bạn có thể chỉ cần gửi trực tiếp đường link TikTok mà không cần gõ lệnh.
+  - **Tự động tải**: Trong chat 1-1 riêng với bot, bạn chỉ cần gửi trực tiếp đường link TikTok mà không cần gõ lệnh.
 - **Bot sẽ**:
   1. Gửi ảnh bìa kèm thông tin chi tiết: Tác giả (Tên & ID), Tiêu đề/Caption, Thời lượng, Âm nhạc nền, Lượt thích, Bình luận, Lượt xem, kèm đường dẫn tải trực tiếp không logo chất lượng cao.
-  2. Tải và gửi trực tiếp tệp video `.mp4` không dán logo (no watermark) vào tin nhắn Zalo.
+  2. Tải dạng stream (có giới hạn dung lượng chống tràn RAM) và gửi trực tiếp tệp video `.mp4` không dán logo (no watermark) vào tin nhắn Zalo.
   3. Tự động xóa file tạm sau khi gửi để bảo toàn dung lượng đĩa.
 
 ---

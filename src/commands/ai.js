@@ -1,8 +1,8 @@
 const { GoogleGenAI } = require('@google/genai');
-const { ThreadType } = require('zca-js');
 const config = require('../config');
 const logger = require('../utils/logger');
 const chatHistory = require('../utils/chatHistory');
+const { TextStyle, createStyledMessage } = require('../utils/styleHelper');
 
 let aiClient = null;
 if (config.geminiApiKey) {
@@ -11,8 +11,8 @@ if (config.geminiApiKey) {
 
 module.exports = {
   name: 'ai',
-  description: 'Hỏi đáp với AI Google Gemini (đọc 8 tin nhắn gần nhất để tối ưu câu trả lời)',
-  usage: '!ai [câu hỏi hoặc để trống để AI phản hồi theo ngữ cảnh]',
+  description: 'Hỏi đáp với AI Google Gemini (nhớ ngữ cảnh, hỗ trợ !ai xem và !ai xoa)',
+  usage: '!ai [câu hỏi | xem | xoa]',
   async execute({ api, message, args, threadId, threadType, isAutoReply = false, isMentioned = false, isQuotingBot = false }) {
     if (!config.geminiApiKey) {
       await api.sendMessage(
@@ -34,9 +34,24 @@ module.exports = {
     const userPrompt = hasArgs ? args.join(' ').trim() : '';
     const senderName = message.data?.dName || 'Người dùng';
     const historyLimit = config.aiHistoryLimit || 8;
+    const lowerPrompt = userPrompt.toLowerCase();
+
+    // Tính năng phụ: Gõ "!ai xoa" hoặc "!ai clear" để xóa bộ nhớ ngữ cảnh cuộc trò chuyện
+    if (lowerPrompt === 'xoa' || lowerPrompt === 'xóa' || lowerPrompt === 'clear' || lowerPrompt === 'reset') {
+      chatHistory.clearThread(threadId);
+      await api.sendMessage(
+        {
+          msg: '✦ Đã xóa sạch bộ nhớ ngữ cảnh AI của cuộc trò chuyện này.',
+          quote: message.data,
+        },
+        threadId,
+        threadType
+      );
+      return;
+    }
 
     // Tính năng phụ: Gõ "!ai xem" hoặc "!ai history" để kiểm tra danh sách tin nhắn ngữ cảnh đang lưu
-    if (userPrompt.toLowerCase() === 'xem' || userPrompt.toLowerCase() === 'history') {
+    if (lowerPrompt === 'xem' || lowerPrompt === 'history') {
       const msgs = chatHistory.getHistory(threadId, historyLimit);
       if (msgs.length === 0) {
         await api.sendMessage(
@@ -51,9 +66,16 @@ module.exports = {
       }
 
       const formatted = chatHistory.formatForPrompt(msgs);
+      const m = createStyledMessage();
+      m.line(`╭━━━✦ LỊCH SỬ ${msgs.length} TIN NHẮN NGỮ CẢNH ✦━━━╮`, [TextStyle.Bold, TextStyle.Orange]);
+      m.nl();
+      m.line(formatted, [TextStyle.Italic]);
+      m.nl();
+      m.line('╰━━━✦ AI tự tham khảo khi bạn gọi !ai ✦━━━╯', [TextStyle.Italic, TextStyle.Green]);
+
       await api.sendMessage(
         {
-          msg: `📋 [LỊCH SỬ ${msgs.length} TIN NHẮN NGỮ CẢNH GẦN NHẤT]:\n\n${formatted}\n\n💡 AI sẽ tự động tham khảo các tin nhắn trên khi bạn gọi !ai.`,
+          ...m.build(),
           quote: message.data,
         },
         threadId,
@@ -144,10 +166,18 @@ Quy tắc phản hồi tối ưu:
         timestamp: Date.now(),
       });
 
-      // 5. Gửi câu trả lời về cho người dùng qua Zalo
+      // 5. Gửi câu trả lời về cho người dùng qua Zalo với phong cách chữ nghiêng + màu nổi bật
+      const m = createStyledMessage();
+      if (isAutoReply) {
+        m.add(replyText, [TextStyle.Italic]);
+      } else {
+        m.add('✦ AI: ', [TextStyle.Bold, TextStyle.Orange])
+          .add(replyText, [TextStyle.Italic]);
+      }
+
       await api.sendMessage(
         {
-          msg: replyText,
+          ...m.build(),
           quote: message.data,
         },
         threadId,

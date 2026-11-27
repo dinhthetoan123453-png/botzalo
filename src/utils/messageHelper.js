@@ -9,7 +9,7 @@ async function safeSendMessage(api, payload, threadId, threadType) {
   try {
     return await api.sendMessage(payload, threadId, threadType);
   } catch (err) {
-    if (payload && payload.quote) {
+    if (!api._hasQuoteFallback && payload && payload.quote) {
       logger.warn(`Gửi tin nhắn kèm quote thất bại (${err.message}). Đang tự động gửi lại không có quote...`);
       const fallbackPayload = { ...payload };
       delete fallbackPayload.quote;

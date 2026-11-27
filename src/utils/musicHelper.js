@@ -1,7 +1,9 @@
 const fs = require('fs');
 const path = require('path');
+const crypto = require('crypto');
 const play = require('play-dl');
 const spotifyUrlInfo = require('spotify-url-info')(fetch);
+const config = require('../config');
 const logger = require('./logger');
 
 const TEMP_DIR = path.resolve(__dirname, '../../temp');
@@ -141,23 +143,27 @@ async function searchAndDownloadMusic(query) {
     return null;
   }
 
-  const timestamp = Date.now();
-  const audioPath = path.join(TEMP_DIR, `audio_${timestamp}.mp3`);
+  const uniqueId = `${Date.now()}_${crypto.randomBytes(4).toString('hex')}`;
+  const audioPath = path.join(TEMP_DIR, `audio_${uniqueId}.mp3`);
+  const maxAudioBytes = (config.maxMediaSizeMb || 40) * 1024 * 1024;
+  const maxCandidatesToTry = Math.min(candidates.length, 8);
   let selectedTrack = null;
+  let refreshedClientId = false;
 
-  // 4. Lặp qua các ứng viên (candidates) để tải audio stream
+  // 4. Lặp qua các ứng viên (candidates) để tải audio stream (tối đa 8 ứng viên để tránh treo lâu)
   // Nếu một ứng viên bị lỗi 404/401 hoặc stream hỏng, tự động chuyển sang ứng viên tiếp theo
-  for (let i = 0; i < candidates.length; i++) {
+  for (let i = 0; i < maxCandidatesToTry; i++) {
     const candidate = candidates[i];
     try {
-      logger.info(`Đang thử tải audio từ candidate [${i + 1}/${candidates.length}]: "${candidate.name}" (${candidate.durationInSec}s)`);
+      logger.info(`Đang thử tải audio từ candidate [${i + 1}/${maxCandidatesToTry}]: "${candidate.name}" (${candidate.durationInSec}s)`);
 
       let streamInfo;
       try {
         streamInfo = await play.stream_from_info(candidate);
       } catch (streamErr) {
-        // Nếu lỗi 404 hoặc 401, thử làm mới client ID một lần
-        if (/404|401/i.test(streamErr.message)) {
+        // Nếu lỗi 404 hoặc 401, thử làm mới client ID tối đa 1 lần trong lượt tìm kiếm này
+        if (/404|401/i.test(streamErr.message) && !refreshedClientId) {
+          refreshedClientId = true;
           logger.warn(`Candidate "${candidate.name}" gặp lỗi ${streamErr.message}. Đang làm mới client ID SoundCloud...`);
           await ensureSoundCloud(true);
           try {
@@ -172,27 +178,43 @@ async function searchAndDownloadMusic(query) {
         }
       }
 
-      // Ghi stream vào file mp3
+      // Ghi stream vào file mp3 kèm timeout 45s và giới hạn dung lượng
       await new Promise((resolve, reject) => {
         const writeStream = fs.createWriteStream(audioPath);
-        let hasError = false;
+        let settled = false;
+        let downloadedBytes = 0;
 
-        streamInfo.stream.on('error', (err) => {
-          hasError = true;
-          writeStream.destroy();
-          reject(err);
-        });
-
-        writeStream.on('error', (err) => {
-          hasError = true;
+        const fail = (err) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(streamTimeout);
           if (typeof streamInfo.stream.destroy === 'function') {
             streamInfo.stream.destroy();
           }
+          writeStream.destroy();
           reject(err);
+        };
+
+        const streamTimeout = setTimeout(() => {
+          fail(new Error('Timeout (45s) khi tải stream audio từ SoundCloud'));
+        }, 45000);
+
+        streamInfo.stream.on('data', (chunk) => {
+          downloadedBytes += chunk.length;
+          if (downloadedBytes > maxAudioBytes) {
+            fail(new Error(`File audio vượt quá giới hạn ${config.maxMediaSizeMb} MB`));
+          }
         });
 
+        streamInfo.stream.on('error', fail);
+        writeStream.on('error', fail);
+
         writeStream.on('finish', () => {
-          if (!hasError) resolve();
+          if (!settled) {
+            settled = true;
+            clearTimeout(streamTimeout);
+            resolve();
+          }
         });
 
         streamInfo.stream.pipe(writeStream);
@@ -232,12 +254,14 @@ async function searchAndDownloadMusic(query) {
     }
   }
 
-  // 6. Tải ảnh bìa
-  const imagePath = path.join(TEMP_DIR, `cover_${timestamp}.jpg`);
+  // 6. Tải ảnh bìa (timeout 10s)
+  const imagePath = path.join(TEMP_DIR, `cover_${uniqueId}.jpg`);
   let hasImage = false;
   if (coverUrl) {
     try {
-      const imgRes = await fetch(coverUrl);
+      const imgRes = await fetch(coverUrl, {
+        signal: AbortSignal.timeout(10000),
+      });
       if (imgRes.ok) {
         const buffer = Buffer.from(await imgRes.arrayBuffer());
         fs.writeFileSync(imagePath, buffer);

@@ -1,3 +1,5 @@
+const { TextStyle, createStyledMessage } = require('../utils/styleHelper');
+
 module.exports = {
   name: 'echo',
   description: 'Lặp lại nội dung bạn vừa nhập',
@@ -6,7 +8,7 @@ module.exports = {
     if (!args || args.length === 0) {
       await api.sendMessage(
         {
-          msg: 'Vui lòng nhập nội dung muốn lặp lại. Ví dụ: !echo Xin chào Zalo',
+          msg: '❖ Vui lòng nhập nội dung muốn lặp lại. Ví dụ: !echo Xin chào Zalo',
           quote: message.data,
         },
         threadId,
@@ -16,9 +18,13 @@ module.exports = {
     }
 
     const textToEcho = args.join(' ');
+    const m = createStyledMessage();
+    m.add('✦ Echo: ', [TextStyle.Bold, TextStyle.Orange])
+      .add(textToEcho, [TextStyle.Italic, TextStyle.Green]);
+
     await api.sendMessage(
       {
-        msg: `Echo: ${textToEcho}`,
+        ...m.build(),
         quote: message.data,
       },
       threadId,

@@ -23,6 +23,15 @@ const botState = {
   error: null,
 };
 
+function escapeHtml(str) {
+  return String(str || '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
 // Khởi động HTTP server nếu có PORT (dùng cho các dịch vụ đám mây như Render, Railway, Koyeb...)
 if (process.env.PORT) {
   const PORT = process.env.PORT;
@@ -35,6 +44,7 @@ if (process.env.PORT) {
       return res.end(JSON.stringify({
         status: botState.status === 'ONLINE' ? 'ok' : (botState.status === 'ERROR' ? 'error' : 'starting'),
         uptime: Math.floor(process.uptime()),
+        memoryMb: Math.round(process.memoryUsage().rss / 1024 / 1024),
         message: botState.status === 'ONLINE' ? 'Zalo Bot is running' : `Zalo Bot status: ${botState.status}`,
       }));
     }
@@ -54,6 +64,7 @@ if (process.env.PORT) {
     if (url === '/') {
       res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
       const hasQR = fs.existsSync(config.qrPath);
+      const safePrefix = escapeHtml(config.prefix);
       let html = `<!DOCTYPE html>
 <html lang="vi">
 <head>
@@ -82,7 +93,7 @@ if (process.env.PORT) {
         html += `
     <div class="status status-ok">Đang hoạt động trực tuyến</div>
     <p style="color: #0f8a3c; font-size: 16px; margin: 20px 0;">Bot đã kết nối thành công và đang lắng nghe tin nhắn!</p>
-    <p class="note">Tiền tố lệnh: <code>${config.prefix}</code> (Ví dụ: <code>${config.prefix}help</code>, <code>${config.prefix}ping</code>)</p>`;
+    <p class="note">Tiền tố lệnh: <code>${safePrefix}</code> (Ví dụ: <code>${safePrefix}help</code>, <code>${safePrefix}ping</code>)</p>`;
       } else if (hasQR) {
         html += `
     <div class="status status-wait">Chờ quét mã QR đăng nhập</div>
@@ -95,7 +106,7 @@ if (process.env.PORT) {
       } else if (botState.status === 'ERROR') {
         html += `
     <div class="status status-err">Khởi động thất bại</div>
-    <p style="color: #c81e1e; font-size: 15px; margin: 20px 0;">${botState.error || 'Có lỗi xảy ra khi kết nối Zalo.'}</p>
+    <p style="color: #c81e1e; font-size: 15px; margin: 20px 0;">${escapeHtml(botState.error || 'Có lỗi xảy ra khi kết nối Zalo.')}</p>
     <p class="note">Vui lòng kiểm tra lại cấu hình ZALO_SESSION hoặc xem log console.</p>`;
       } else {
         html += `
@@ -156,6 +167,18 @@ async function main() {
     process.exit(1);
   }
 }
+
+// Xử lý lỗi bất ngờ toàn cục để không làm mất dữ liệu lịch sử chat hoặc crash âm thầm
+process.on('unhandledRejection', (reason) => {
+  logger.error('Unhandled Promise Rejection:', reason?.stack || reason?.message || reason);
+});
+
+process.on('uncaughtException', (err) => {
+  logger.error('Uncaught Exception:', err?.stack || err?.message || err);
+  chatHistory.flushSync();
+  if (server) server.close();
+  process.exit(1);
+});
 
 // Xử lý dừng bot an toàn khi bấm Ctrl + C
 process.on('SIGINT', () => {
